@@ -485,13 +485,12 @@ impl<R: BufRead + Seek> WebPDecoder<R> {
                 }
                 self.is_lossy = self.is_lossy || self.chunks.contains_key(&WebPRiffChunk::VP8);
 
-                // NOTE: We allow malformed images that have `info.icc_profile` set without a ICCP chunk,
+                // NOTE: We allow malformed images that have `info.icc_profile`, `info.exif_metadata`,
+                // and/or `info.xmp_metadata` set without the corresponding chunk(s),
                 // because this is relatively common.
                 if info.animation
                     && (!self.chunks.contains_key(&WebPRiffChunk::ANIM)
                         || !self.chunks.contains_key(&WebPRiffChunk::ANMF))
-                    || info.exif_metadata && !self.chunks.contains_key(&WebPRiffChunk::EXIF)
-                    || info.xmp_metadata && !self.chunks.contains_key(&WebPRiffChunk::XMP)
                     || !info.animation
                         && self.chunks.contains_key(&WebPRiffChunk::VP8)
                             == self.chunks.contains_key(&WebPRiffChunk::VP8L)
@@ -1026,5 +1025,30 @@ mod tests {
         // All pixels are the same value
         let first_pixel = &data[..RGB_BPP];
         assert!(data.chunks_exact(3).all(|ch| ch.iter().eq(first_pixel)));
+    }
+
+    #[test]
+    fn missing_extended_chunk() {
+        // Allow images with ICCP/EXIF/XMP bit set but missing the chunk
+
+        // 1x1 image, no alpha
+        const NUM_PIXELS: usize = RGB_BPP;
+        // The VP8L chunk is taken from the output of
+        // $ magick -size 1x1 xc:#000 -define webp:lossless=1 -define webp:method=6 -quality 100 black.webp
+        #[rustfmt::skip]
+        let bytes = [
+            b'R', b'I', b'F', b'F', 0x28, 0x00, 0x00, 0x00,
+            b'W', b'E', b'B', b'P',
+            b'V', b'P', b'8', b'X', 0x0A, 0x00, 0x00, 0x00,
+            // 0x08 indicates there should be an EXIF chunk
+            0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            b'V', b'P', b'8', b'L', 0x09, 0x00, 0x00, 0x00,
+            0x2F, 0x00, 0x00, 0x00, 0x00, 0x88, 0x88, 0xFE, 0x07, 0x00,
+            // Missing EXIF chunk
+        ];
+
+        let mut data = [0; NUM_PIXELS];
+        let mut decoder = WebPDecoder::new(std::io::Cursor::new(bytes)).unwrap();
+        decoder.read_image(&mut data).unwrap();
     }
 }
